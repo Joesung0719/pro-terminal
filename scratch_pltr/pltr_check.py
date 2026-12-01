@@ -3,7 +3,9 @@ def get(s, period="5y"):
     d = yf.Ticker(s).history(period=period, auto_adjust=False).dropna(subset=["Close"])
     d.index = d.index.tz_localize(None) if d.index.tz is not None else d.index
     return d
-df = get("PLTR"); spy=get("SPY"); qqq=get("QQQ")
+import os
+SYM=os.environ.get("SYM","PLTR")
+df = get(SYM); spy=get("SPY"); qqq=get("QQQ")
 out = {"last_bar": str(df.index[-1].date())}
 c=df.Close; h=df.High; l=df.Low; v=df.Volume
 last=df.iloc[-1]; out["bars_tail"]=df.tail(8)[["Open","High","Low","Close","Volume"]].round(2).reset_index().astype(str).to_dict("records")
@@ -19,7 +21,7 @@ for nm,d in (("SPY",spy),("QQQ",qqq)):
     cc=d.Close; out[nm]={"close":round(float(cc.iloc[-1]),2),"ma60":round(float(cc.rolling(60).mean().iloc[-1]),2),"ma200":round(float(cc.rolling(200).mean().iloc[-1]),2),"ret5":round(float(cc.iloc[-1]/cc.iloc[-6]*100-100),2),"last":str(d.index[-1].date())}
 # intraday snapshot
 try:
-    i=yf.Ticker("PLTR").history(period="1d",interval="5m"); out["intraday_last"]=str(i.index[-1]); out["intraday_px"]=round(float(i.Close.iloc[-1]),2); out["day_hi"]=round(float(i.High.max()),2); out["day_lo"]=round(float(i.Low.min()),2); out["day_vol"]=int(i.Volume.sum())
+    i=yf.Ticker(SYM).history(period="1d",interval="5m"); out["intraday_last"]=str(i.index[-1]); out["intraday_px"]=round(float(i.Close.iloc[-1]),2); out["day_hi"]=round(float(i.High.max()),2); out["day_lo"]=round(float(i.Low.min()),2); out["day_vol"]=int(i.Volume.sum())
 except Exception as e: out["intraday_err"]=str(e)
 # PLTR own history study: close breaks prior 20d high (high), vol>=1.2x, close>MA20; entry next open; 10% trailing stop from highest close... use intraday-high-based trail, exit at stop level (gap -> open)
 def study(df, nb=20, vr=1.2, trail=0.10, maxhold=60, regime=None, cost=0.0015, start=None):
