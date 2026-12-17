@@ -1,0 +1,21 @@
+name: spcx-add-check
+on:
+  push:
+    branches: [claude/project-thread-b7c9y8]
+    paths: ["us/spcx_add_check.py", ".github/workflows/spcx_add_check.yml"]
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - run: pip install yfinance pandas
+      - run: python us/spcx_add_check.py
+      - run: |
+          git config user.name github-actions; git config user.email actions@github.com
+          git add backtest_reports/spcx_ma.csv; git commit -m "spcx ma data" || true
+          git pull --rebase origin claude/project-thread-b7c9y8 || true
+          git push origin HEAD:claude/project-thread-b7c9y8
