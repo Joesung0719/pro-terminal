@@ -1722,6 +1722,10 @@ select,input{color:var(--text-main);}
 </style>
 </head>
 <body id="bodyRoot" class="font-sans antialiased min-h-screen flex flex-col">
+<nav style="display:flex;gap:8px;padding:8px 10px;background:#0b1220;flex-shrink:0;">
+  <a href="https://joesung0719.streamlit.app" style="flex:1;text-align:center;padding:12px 0;border-radius:12px;background:#fff;color:#14532d;font-weight:900;font-size:18px;border:2px solid #14532d;text-decoration:none;">🇹🇼 台股 ›</a>
+  <span style="flex:1;text-align:center;padding:12px 0;border-radius:12px;background:#1e3a8a;color:#fff;font-weight:900;font-size:18px;border:2px solid #38bdf8;">🇺🇸 美股</span>
+</nav>
 <header class="bg-card border-b border-theme px-3.5 py-2 flex flex-col gap-1.5 shadow-lg shrink-0">
   <div class="flex justify-between items-center flex-wrap gap-2">
     <div class="flex items-center flex-wrap gap-2">
@@ -3024,6 +3028,29 @@ window.onload = () => {
 </body>
 </html>
 """
+
+
+HOME_HTML = """<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>台美多空雷達</title>
+<style>
+body{margin:0;min-height:100vh;display:flex;flex-direction:column;justify-content:center;gap:18px;padding:20px;box-sizing:border-box;background:#0b1220;font-family:-apple-system,"PingFang TC","Noto Sans TC",sans-serif}
+h1{color:#fff;text-align:center;font-size:26px;margin:0 0 6px}
+a{display:block;text-align:center;padding:42px 10px;border-radius:20px;font-size:30px;font-weight:900;text-decoration:none}
+.tw{background:#14532d;color:#fff;border:3px solid #22c55e}
+.us{background:#1e3a8a;color:#fff;border:3px solid #38bdf8}
+small{display:block;font-size:16px;font-weight:600;margin-top:8px;opacity:.9}
+p{color:#94a3b8;text-align:center;font-size:14px;margin:0}
+</style></head><body>
+<h1>台美多空雷達</h1>
+<a class="tw" href="https://joesung0719.streamlit.app">🇹🇼 台股戰情室<small>紅漲綠跌</small></a>
+<a class="us" href="/">🇺🇸 美股戰情室<small>綠漲紅跌</small></a>
+<p>閒置後首次開啟可能需等待約 30–60 秒喚醒</p>
+</body></html>"""
+
+
+@app.get("/home", response_class=HTMLResponse)
+def serve_home():
+    return HTMLResponse(content=HOME_HTML, status_code=200)
 
 
 @app.get("/", response_class=HTMLResponse)
