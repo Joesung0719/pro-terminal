@@ -784,6 +784,16 @@ def _risk_plan():
     return _rp
 
 
+def _bollinger():
+    """載入 us/bollinger.py（布林通道 BB(20,2) 位置與帶寬，網頁與 LINE 推播共用，純顯示）。"""
+    import sys as _sys
+    d = os.path.join(_BASE_DIR, "us")
+    if d not in _sys.path:
+        _sys.path.insert(0, d)
+    import bollinger as _bb
+    return _bb
+
+
 @app.get("/api/market/state")
 def get_market_state():
     """SPY／QQQ 相對季線（60 日）與 200 日線；只標示狀態。抓不到就回 ok=False，畫面顯示「—」。"""
@@ -1079,6 +1089,9 @@ def get_quote_data(symbol: str, interval: str = "1d", mode: str = "LONG", neck_d
 
         daily = raw if interval == "1d" else fetch_history(sym, "1d")
         w52 = week52_stats(daily)
+        bbm = _bollinger()
+        bb = bbm.calc_bollinger(daily)    # 布林位置一律用日K計算，不隨週K/月K切換
+        bb_text = bbm.fmt_bb_text(bb)
         plan, risk_cfg = None, None
         try:   # 移動停損階段（%）：以日K最新收盤與 14 日 ATR 計算，資料不足時為 None
             rp = _risk_plan()
@@ -1103,7 +1116,7 @@ def get_quote_data(symbol: str, interval: str = "1d", mode: str = "LONG", neck_d
             "ma20_val": ma20_val, "ma240_val": ma240_val,
             "neckline": neck, "neck_days": neck_days, "neck_unit": INTERVAL_UNIT[interval],
             "dist_neck": round(dist, 1), "quality_badge": badge,
-            "week52": w52, "plan": plan, "risk_cfg": risk_cfg,
+            "week52": w52, "bb": bb, "bb_text": bb_text, "plan": plan, "risk_cfg": risk_cfg,
             "dates": [d.strftime("%Y-%m-%d") for d in v.index],
             "opens": _series(v["Open"]), "highs": _series(v["High"]),
             "lows": _series(v["Low"]), "closes": _series(v["Close"]),
@@ -1604,6 +1617,7 @@ def line_push(payload: PushPayload, x_push_pin: str = Header(default="")):
     neck = calc_neckline(df, payload.neck_days, mode)
     badge, dist = quality_badge(mode, spot, neck, ma20)
     w52 = week52_stats(raw)
+    bb_txt = "📊 " + _bollinger().fmt_bb_text(_bollinger().calc_bollinger(raw)) + "\n"
     arrow = "▲" if (pct or 0) >= 0 else "▼"
     pct_txt = f"({arrow}{abs(pct):.2f}%)" if pct is not None else "(漲跌未知)"
     neck_txt = f"${neck:.2f}（{dist:+.1f}%）" if neck is not None else "資料不足"
@@ -1625,7 +1639,7 @@ def line_push(payload: PushPayload, x_push_pin: str = Header(default="")):
         f"🌡️ {sym} 現價 ${spot:.2f} {pct_txt}\n"
         f"📏 距{payload.neck_days}日{'頸線' if mode == 'LONG' else '跌破線'}：{neck_txt}\n"
         f"🧭 {ma_txt}\n"
-        + w52_txt +
+        + bb_txt + w52_txt +
         f"🛡️ 品質：{badge}\n"
         f"⚡ 策略：{STRATEGY_NAMES.get(payload.strategy, payload.strategy)}\n"
         + (f"🧮 {summary}\n" if summary else "")
@@ -1799,6 +1813,7 @@ select,input{color:var(--text-main);}
       </div>
       <div class="flex items-center gap-2 flex-wrap">
         <div id="earningsTag" class="hidden text-xs bg-amber-500/20 text-amber-500 px-2 py-0.5 rounded border border-amber-500/40 font-bold"></div>
+        <div id="bbTag" class="hidden text-sm md:text-base px-2 py-0.5 rounded border border-slate-500/40 font-bold"></div>
         <div id="w52Tag" class="hidden text-xs bg-sky-500/15 text-sky-400 px-2 py-0.5 rounded border border-sky-500/40 font-bold"></div>
         <div id="qualityTag" class="text-xs bg-emerald-500/20 text-emerald-500 px-2 py-0.5 rounded border border-emerald-500/40 font-bold">—</div>
         <div id="currentPriceTag" class="text-sm md:text-base font-bold bg-card px-3 py-1 rounded-lg border border-theme shadow">收盤: $-- (--%)</div>
@@ -1813,7 +1828,7 @@ select,input{color:var(--text-main);}
       <button onclick="toggleIndicator('ma60')" id="pill_ma60" class="pill-active px-2 py-0.5 rounded border border-[#0D9488]">60MA</button>
       <button onclick="toggleIndicator('ma120')" id="pill_ma120" class="pill-inactive px-2 py-0.5 rounded border border-[#DB2777]">120MA</button>
       <button onclick="toggleIndicator('ma240')" id="pill_ma240" class="pill-active px-2 py-0.5 rounded border border-[#64748b]">240MA(年線)</button>
-      <button onclick="toggleIndicator('bb')" id="pill_bb" class="pill-inactive px-2 py-0.5 rounded border border-[#64748b]">布林</button>
+      <button onclick="toggleIndicator('bb')" id="pill_bb" class="pill-active px-2 py-0.5 rounded border border-[#64748b]">布林</button>
       <button onclick="toggleIndicator('w52')" id="pill_w52" class="pill-active px-2 py-0.5 rounded border border-[#0EA5E9]">52週高低</button>
       <button onclick="toggleIndicator('neck')" id="pill_neck" class="pill-active px-2 py-0.5 rounded border border-[#B45309]"><span id="neckPillText">頸線</span></button>
     </div>
@@ -2007,7 +2022,7 @@ let chainCache = {}, currentChain = null, currentExpirations = [];
 let lastRender = {symbol: null, interval: null};
 let nextEarnings = null;
 let listTab = 'break';
-let indState = {ma5:true, ma10:false, ma20:true, ma60:true, ma120:false, ma240:true, bb:false, neck:true, w52:true};
+let indState = {ma5:true, ma10:false, ma20:true, ma60:true, ma120:false, ma240:true, bb:true, neck:true, w52:true};
 
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt$ = v => (v < 0 ? '-$' : '+$') + Math.abs(v).toLocaleString(undefined, {maximumFractionDigits: 0});
@@ -2447,8 +2462,10 @@ function renderPlotlyChart(data) {
   if (indState.ma120) T.push(line(data.ma120, '#DB2777', '120MA(半年)'));
   if (indState.ma240) T.push(line(data.ma240, '#94a3b8', '240MA(年線)', 1.8, 'dash'));
   if (indState.bb) {
-    T.push(line(data.bb_up, 'rgba(148,163,184,0.6)', '布林上軌', 1, 'dot'));
-    T.push(line(data.bb_low, 'rgba(148,163,184,0.6)', '布林下軌', 1, 'dot'));
+    const bbc = light ? 'rgba(71,85,105,0.9)' : 'rgba(203,213,225,0.85)';
+    T.push(line(data.bb_up, bbc, '布林上軌', 1.8, 'dot'));
+    T.push(line(data.bb_low, bbc, '布林下軌', 1.8, 'dot'));
+    if (!indState.ma20) T.push(line(data.ma20, bbc, '布林中線(20MA)', 1.4, 'dash'));
   }
   const neckName = `${data.neck_days}${data.neck_unit}${data.mode === 'LONG' ? '頸線' : '跌破線'}`;
   document.getElementById('neckPillText').textContent = neckName;
@@ -2507,6 +2524,10 @@ async function fetchStockData(symbol) {
       wt.textContent = `52週 ${w5.low}–${w5.high}｜距高 ${w5.from_high_pct}%｜位置 ${w5.position_pct == null ? '—' : w5.position_pct + '%'}${flag}`;
     } else { wt.textContent = '52週：上市未滿一年，資料不足'; }
     wt.classList.remove('hidden');
+    const bt = document.getElementById('bbTag');
+    bt.textContent = '📊 ' + data.bb_text;
+    bt.style.color = data.bb ? (data.bb.from_mid_pct >= 0 ? '#1E7E5A' : '#C0392B') : '#64748b';
+    bt.classList.remove('hidden');
     document.getElementById('qualityTag').innerText = data.quality_badge;
     renderPlotlyChart(data);
     loadOptionChain(data.symbol);

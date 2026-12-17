@@ -31,6 +31,7 @@ import requests
 import yfinance as yf
 
 import risk_plan  # 大盤狀態／移動停損階段／部位試算（us/risk_plan.py）
+import bollinger  # 布林通道位置與帶寬（us/bollinger.py，純顯示）
 import dip_scan  # 抄底模式：上升趨勢拉回（us/dip_scan.py，網頁與推播共用）
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -296,6 +297,9 @@ def _flex_pick_card(r, mode, events=None):
     if r["dist"] > 5:
         body.append(_t("⚠️ 距離偏遠，追價風險高", "md", "#a8650a", margin="xs"))
     body.append(_t(f"停損參考：${r['neck']:.2f} ／ 月線 ${r['ma20']:.2f}", "md", "#444444", margin="xs"))
+    _bb = r.get("bb")
+    body.append(_t("📊 " + bollinger.fmt_bb_text(_bb), "md",
+                   (UP if _bb["from_mid_pct"] >= 0 else DOWN) if _bb else MUTED, True, margin="xs"))
     if mode == "LONG":
         body += _plan_flex(r)
     body += _event_texts(events)
@@ -514,7 +518,8 @@ def screen_symbol(df: pd.DataFrame, mode: str):
     if not ok:
         return None
     return {"price": c, "pct": (c / prev_c - 1) * 100, "ratio": ratio, "dist": dist, "first": first,
-            "neck": neck, "ma20": float(ma20), "atr_pct": risk_plan.atr_pct(df)}
+            "neck": neck, "ma20": float(ma20), "atr_pct": risk_plan.atr_pct(df),
+            "bb": bollinger.calc_bollinger(df)}
 
 
 def run_screen(mode: str):
@@ -537,7 +542,8 @@ def fmt_pick(r, mode, events=None):
     far = " ⚠️距離偏遠" if r["dist"] > 5 else ""
     return (f"{'🔥' if mode == 'LONG' else '⚡'} {r['symbol']} {NAME.get(r['symbol'], '')} ${r['price']:.2f} ({arrow}{abs(r['pct']):.1f}%)\n"
             f"   {tag}｜量比 {r['ratio']:.1f}x｜距{'頸線' if mode == 'LONG' else '跌破線'} {r['dist']:+.1f}%{far}\n"
-            f"   🛡️ 停損參考：${r['neck']:.2f} ／ 月線 ${r['ma20']:.2f}"
+            f"   🛡️ 停損參考：${r['neck']:.2f} ／ 月線 ${r['ma20']:.2f}\n"
+            f"   📊 {bollinger.fmt_bb_text(r.get('bb'))}"
             + (_plan_text(r) if mode == "LONG" else "") + _events_text((events or {}).get(r["symbol"])))
 
 
