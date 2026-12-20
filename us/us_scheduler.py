@@ -31,6 +31,7 @@ import requests
 import yfinance as yf
 
 import risk_plan  # 大盤狀態／移動停損階段／部位試算（us/risk_plan.py）
+import week52  # 52 週高低＋合理性檢查（us/week52.py，純顯示）
 import bollinger  # 布林通道位置與帶寬（us/bollinger.py，純顯示）
 import dip_scan  # 抄底模式：上升趨勢拉回（us/dip_scan.py，網頁與推播共用）
 
@@ -300,6 +301,9 @@ def _flex_pick_card(r, mode, events=None):
     _bb = r.get("bb")
     body.append(_t("📊 " + bollinger.fmt_bb_text(_bb), "md",
                    (UP if _bb["from_mid_pct"] >= 0 else DOWN) if _bb else MUTED, True, margin="xs"))
+    _w52 = r.get("w52")
+    body.append(_t("🏔️ 52週：" + week52.fmt_w52_text(_w52), "md",
+                   NAVY if (_w52 and _w52.get("new_high")) else MUTED, bool(_w52 and _w52.get("new_high")), margin="xs"))
     if mode == "LONG":
         body += _plan_flex(r)
     body += _event_texts(events)
@@ -349,6 +353,8 @@ def _flex_bubble(title, body_contents, foot_note):
 
 def send_line_flex(alt_text: str, bubble: dict, fallback_text: str) -> bool:
     """送 Flex 卡片；失敗（格式錯誤、圖片網址失效等）就自動改送原本的純文字版，確保一定收得到。"""
+    if DATA_WARNINGS:
+        alt_text = "⚠資料異常 " + alt_text
     if not LINE_CHANNEL_ACCESS_TOKEN or not LINE_USER_ID:
         import json
         log.warning("未設定 LINE 憑證，Flex JSON 約 %d bytes：\n%s", len(json.dumps(bubble, ensure_ascii=False).encode()),
@@ -460,20 +466,57 @@ def notify_failure(stage: str, err):
         pass
 
 
+# ── 推播前資料異常檢查：異常欄位改顯示「—／暫無資料」、卡片與文字最上方加 ⚠、寫進 log；不改篩選邏輯 ──
+INDEX_PCT_LIMIT = 10.0     # 指數單日漲跌幅超過 ±10% 視為異常
+MAX_PREV_GAP_DAYS = 5      # 前一根K棒與最新K棒相隔超過 5 個日曆天（連假最多約 4 天）→ 前收不是上一交易日
+DATA_WARNINGS = []         # 本次推播的異常清單；每個時段開頭清空
+
+
+def _warn(msg: str, short: str):
+    log.warning("資料檢查：%s", msg)
+    if short not in DATA_WARNINGS:
+        DATA_WARNINGS.append(short)
+
+
+def check_index_bars(label, df):
+    """回傳 (收盤, 漲跌幅%)；日期對不上或漲跌幅異常回 (None, None)，絕不拿舊資料遞補。
+    最新一根必須是今天（美東）；前一根必須是上一個交易日（相隔不超過連假的日數）。"""
+    if df is None or len(df) < 2:
+        _warn(f"{label} K棒不足", f"{label}資料不足")
+        return None, None
+    last_d, prev_d = df.index[-1].date(), df.index[-2].date()
+    today = datetime.datetime.now(ET).date()
+    if last_d != today:
+        _warn(f"{label} 最新資料日 {last_d} 不是今天 {today}", f"{label}資料日期不符")
+        return None, None
+    if (last_d - prev_d).days > MAX_PREV_GAP_DAYS:
+        _warn(f"{label} 前收日期 {prev_d} 離 {last_d} 過遠，不是上一交易日", f"{label}前收日期不符")
+        return None, None
+    c, p = float(df["Close"].iloc[-1]), float(df["Close"].iloc[-2])
+    pct = (c / p - 1) * 100 if p > 0 else None
+    if pct is None or abs(pct) > INDEX_PCT_LIMIT:
+        _warn(f"{label} 漲跌幅 {pct if pct is None else round(pct, 2)}% 超過 ±{INDEX_PCT_LIMIT:.0f}%", f"{label}漲跌幅")
+        return None, None
+    return c, pct
+
+
 def index_data():
-    """回傳 (指數列, VIX)；抓不到的指數 pct=None，不捏造數字。"""
+    """回傳 (指數列, VIX)；抓不到或未通過資料檢查的指數 pct=None，不捏造數字。"""
     items = [("道瓊", "^DJI"), ("那指", "^IXIC"), ("費半", "^SOX"), ("標普", "^GSPC")]
     rows = []
     for label, sym in items:
         try:
             df = yf.Ticker(sym).history(period="7d").dropna(subset=["Close"])
-            c, p = float(df["Close"].iloc[-1]), float(df["Close"].iloc[-2])
-            rows.append({"label": label, "close": c, "pct": (c / p - 1) * 100})
+            c, pct = check_index_bars(label, _strip_tz(df))
+            rows.append({"label": label, "close": c, "pct": pct})
         except Exception:
             rows.append({"label": label, "close": None, "pct": None})
     vix = None
     try:
-        v = yf.Ticker("^VIX").history(period="7d").dropna(subset=["Close"])
+        v = _strip_tz(yf.Ticker("^VIX").history(period="7d").dropna(subset=["Close"]))
+        if v.index[-1].date() != datetime.datetime.now(ET).date():
+            _warn(f"VIX 最新資料日 {v.index[-1].date()} 不是今天", "VIX資料日期不符")
+            raise ValueError("stale VIX")
         c = float(v["Close"].iloc[-1])
         st = "極度恐慌" if c >= 30 else ("恐慌警戒" if c >= 20 else ("正常平穩" if c >= 15 else "樂觀偏低"))
         vix = {"value": c, "state": st}
@@ -519,16 +562,19 @@ def screen_symbol(df: pd.DataFrame, mode: str):
         return None
     return {"price": c, "pct": (c / prev_c - 1) * 100, "ratio": ratio, "dist": dist, "first": first,
             "neck": neck, "ma20": float(ma20), "atr_pct": risk_plan.atr_pct(df),
-            "bb": bollinger.calc_bollinger(df)}
+            "bb": bollinger.calc_bollinger(df), "w52": week52.calc_week52(df)}
 
 
 def run_screen(mode: str):
-    data = download_daily(SYMBOLS)
+    data = download_daily(SYMBOLS, period="1y")   # 52 週高低需要一年日K；篩選只看尾端視窗，不受影響
     out = []
     for s, df in data.items():
         r = screen_symbol(df, mode)
         if r:
             r["symbol"] = s
+            if (r.get("w52") or {}).get("anomaly"):
+                _w = r["w52"]
+                _warn(f"{s} 52週高低異常（高 {_w['high']:.2f}／低 {_w['low']:.2f}／現價 {_w['close']:.2f}）", f"{s} 52週高低")
             r["date"] = df.index[-1].strftime("%Y-%m-%d")   # 價格所屬K棒日期（推播績效追蹤用）
             r["plan"] = risk_plan.stop_plan(r["price"], r.get("atr_pct")) if mode == "LONG" else None
             out.append(r)
@@ -543,7 +589,8 @@ def fmt_pick(r, mode, events=None):
     return (f"{'🔥' if mode == 'LONG' else '⚡'} {r['symbol']} {NAME.get(r['symbol'], '')} ${r['price']:.2f} ({arrow}{abs(r['pct']):.1f}%)\n"
             f"   {tag}｜量比 {r['ratio']:.1f}x｜距{'頸線' if mode == 'LONG' else '跌破線'} {r['dist']:+.1f}%{far}\n"
             f"   🛡️ 停損參考：${r['neck']:.2f} ／ 月線 ${r['ma20']:.2f}\n"
-            f"   📊 {bollinger.fmt_bb_text(r.get('bb'))}"
+            f"   📊 {bollinger.fmt_bb_text(r.get('bb'))}\n"
+            f"   🏔️ 52週：{week52.fmt_w52_text(r.get('w52'))}"
             + (_plan_text(r) if mode == "LONG" else "") + _events_text((events or {}).get(r["symbol"])))
 
 
@@ -623,7 +670,8 @@ def header_line():
     now_tp = datetime.datetime.now(TPE)
     dst = "夏令" if bool(now_et.dst()) else "冬令"
     late = f"｜⏱️排程延遲約 {LATE_MIN / 60:.1f} 小時" if LATE_MIN >= 90 else ""
-    return f"{dst}｜台北 {now_tp.strftime('%m/%d %H:%M')}／美東 {now_et.strftime('%H:%M')}{late}"
+    warn = ("\n⚠ 資料異常，以「—」顯示：" + "、".join(DATA_WARNINGS[:6])) if DATA_WARNINGS else ""
+    return f"{dst}｜台北 {now_tp.strftime('%m/%d %H:%M')}／美東 {now_et.strftime('%H:%M')}{late}{warn}"
 
 
 def _stage1():
@@ -631,6 +679,7 @@ def _stage1():
     if not market_open_today():
         log.info("今天美股休市，略過 stage1")
         return
+    DATA_WARNINGS.clear()
     if _already_sent("open"):
         log.info("今天開盤半小時戰報已推過，本次不重複推播")
         return
@@ -655,6 +704,7 @@ def _stage2():
     if not market_open_today():
         log.info("今天美股休市，略過 stage2")
         return
+    DATA_WARNINGS.clear()
     idx_rows, vix = index_data()
     idx_lines, vix_line = index_summary(idx_rows, vix)
     rows = intraday_moves(WATCH_CORE)
@@ -851,6 +901,7 @@ def _stage3():
     if not market_open_today():
         log.info("今天美股休市，略過 stage3")
         return
+    DATA_WARNINGS.clear()
     if _already_sent("close"):
         log.info("今天收盤戰報已推過，本次不重複推播")
         return
