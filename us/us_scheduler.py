@@ -31,6 +31,7 @@ import requests
 import yfinance as yf
 
 import risk_plan  # 大盤狀態／移動停損階段／部位試算（us/risk_plan.py）
+import week52  # 52 週高低＋合理性檢查（us/week52.py，純顯示）
 import bollinger  # 布林通道位置與帶寬（us/bollinger.py，純顯示）
 import dip_scan  # 抄底模式：上升趨勢拉回（us/dip_scan.py，網頁與推播共用）
 
@@ -300,6 +301,9 @@ def _flex_pick_card(r, mode, events=None):
     _bb = r.get("bb")
     body.append(_t("📊 " + bollinger.fmt_bb_text(_bb), "md",
                    (UP if _bb["from_mid_pct"] >= 0 else DOWN) if _bb else MUTED, True, margin="xs"))
+    _w52 = r.get("w52")
+    body.append(_t("🏔️ 52週：" + week52.fmt_w52_text(_w52), "md",
+                   NAVY if (_w52 and _w52.get("new_high")) else MUTED, bool(_w52 and _w52.get("new_high")), margin="xs"))
     if mode == "LONG":
         body += _plan_flex(r)
     body += _event_texts(events)
@@ -558,16 +562,19 @@ def screen_symbol(df: pd.DataFrame, mode: str):
         return None
     return {"price": c, "pct": (c / prev_c - 1) * 100, "ratio": ratio, "dist": dist, "first": first,
             "neck": neck, "ma20": float(ma20), "atr_pct": risk_plan.atr_pct(df),
-            "bb": bollinger.calc_bollinger(df)}
+            "bb": bollinger.calc_bollinger(df), "w52": week52.calc_week52(df)}
 
 
 def run_screen(mode: str):
-    data = download_daily(SYMBOLS)
+    data = download_daily(SYMBOLS, period="1y")   # 52 週高低需要一年日K；篩選只看尾端視窗，不受影響
     out = []
     for s, df in data.items():
         r = screen_symbol(df, mode)
         if r:
             r["symbol"] = s
+            if (r.get("w52") or {}).get("anomaly"):
+                _w = r["w52"]
+                _warn(f"{s} 52週高低異常（高 {_w['high']:.2f}／低 {_w['low']:.2f}／現價 {_w['close']:.2f}）", f"{s} 52週高低")
             r["date"] = df.index[-1].strftime("%Y-%m-%d")   # 價格所屬K棒日期（推播績效追蹤用）
             r["plan"] = risk_plan.stop_plan(r["price"], r.get("atr_pct")) if mode == "LONG" else None
             out.append(r)
@@ -582,7 +589,8 @@ def fmt_pick(r, mode, events=None):
     return (f"{'🔥' if mode == 'LONG' else '⚡'} {r['symbol']} {NAME.get(r['symbol'], '')} ${r['price']:.2f} ({arrow}{abs(r['pct']):.1f}%)\n"
             f"   {tag}｜量比 {r['ratio']:.1f}x｜距{'頸線' if mode == 'LONG' else '跌破線'} {r['dist']:+.1f}%{far}\n"
             f"   🛡️ 停損參考：${r['neck']:.2f} ／ 月線 ${r['ma20']:.2f}\n"
-            f"   📊 {bollinger.fmt_bb_text(r.get('bb'))}"
+            f"   📊 {bollinger.fmt_bb_text(r.get('bb'))}\n"
+            f"   🏔️ 52週：{week52.fmt_w52_text(r.get('w52'))}"
             + (_plan_text(r) if mode == "LONG" else "") + _events_text((events or {}).get(r["symbol"])))
 
 
