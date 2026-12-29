@@ -88,7 +88,8 @@ def compute(d):
 def load_signals():
     if os.path.exists(SIG_CSV):
         try:
-            return pd.read_csv(SIG_CSV, dtype={"symbol": str}, encoding="utf-8-sig")
+            # 全空欄位會被讀成 float64，之後寫入日期字串會 TypeError → 一律以 object 讀入
+            return pd.read_csv(SIG_CSV, dtype=object, encoding="utf-8-sig")
         except Exception:
             pass
     return pd.DataFrame(columns=COLS)
