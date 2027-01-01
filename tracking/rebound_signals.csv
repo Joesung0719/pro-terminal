@@ -1,2 +1,2 @@
 ﻿market,symbol,name,date,entry_date,entry_open,close,dd120,dd8,dd12,shock5,r5,r10,r20,mdd5,mdd10,mdd20
-us,^GSPC,S&P500,2026-12-16,2026-12-17,7055.47,6974.08,-0.1081,True,False,True,4.578,,,2.0,,
+us,^GSPC,S&P500,2026-12-16,2026-12-17,7055.47,6974.08,-0.1081,True,False,True,4.578,2.978,,2.0,2.0,
